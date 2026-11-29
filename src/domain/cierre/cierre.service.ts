@@ -227,7 +227,7 @@ export class CierreService {
     // 2. Transformar bandas (agrupado por banda)
     const bands: Record<string, any> = {};
     for (const row of rawData) {
-      if (row.banda) {
+      if (row.banda != null) {
         bands[row.banda] = this.rowToMetrics(row);
       }
     }
@@ -275,45 +275,89 @@ export class CierreService {
     const { startDateCRStr, endDateCRStr } = crDateService.dateRangeUTCToCRStrings(filters.fromDate, filters.toDate);
     const endDateCap = endDateCRStr > todayStr ? todayStr : endDateCRStr;
     const whereConditions = this.buildMVWhereConditions(filters, startDateCRStr, endDateCap);
+    const premiaticoWhere = this.buildPremiaticoWhereConditions(filters, startDateCRStr, endDateCap);
 
     // ⚡ OPTIMIZACIÓN EXTREMA: Lectura directa desde ResumenCierreDiario precalculado (<250ms)
+    // + complemento O(tickets) para ventas Premiático (sorteos OPEN)
     const query = Prisma.sql`
-      SELECT
-        u.id AS "vendedorId",
-        u.name AS "vendedorNombre",
-        v.id AS "ventanaId",
-        v.name AS "ventanaNombre",
-        CAST(mv.banda AS INT) AS banda,
-        mv.tipo,
-        l.id AS "loteriaId",
-        l.name AS "loteriaNombre",
-        TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI') AS turno,
-        s."scheduledAt" AS "scheduledAt",
-        TO_CHAR(mv."businessDate", 'YYYY-MM-DD') AS fecha,
-        SUM(mv."totalVendida")::FLOAT AS "totalVendida",
-        SUM(mv.ganado)::FLOAT AS ganado,
-        SUM(mv."comisionTotal")::FLOAT AS "comisionTotal",
-        0::FLOAT AS refuerzos,
-        SUM(mv."ticketsCount")::INT AS "ticketsCount",
-        SUM(mv."jugadasCount")::INT AS "jugadasCount"
-      FROM "ResumenCierreDiario" mv
-      INNER JOIN "User" u ON u.id = mv."vendedorId"
-      INNER JOIN "Ventana" v ON v.id = mv."ventanaId"
-      INNER JOIN "Loteria" l ON l.id = mv."loteriaId"
-      INNER JOIN "Sorteo" s ON s.id = mv."sorteoId"
-      WHERE ${whereConditions}
-      GROUP BY
-        u.id, u.name, v.id, v.name,
-        CAST(mv.banda AS INT), mv.tipo,
-        l.id, l.name, s.id,
-        TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI'),
-        s."scheduledAt", TO_CHAR(mv."businessDate", 'YYYY-MM-DD')
+      SELECT * FROM (
+        SELECT
+          u.id AS "vendedorId",
+          u.name AS "vendedorNombre",
+          v.id AS "ventanaId",
+          v.name AS "ventanaNombre",
+          CAST(mv.banda AS INT) AS banda,
+          mv.tipo,
+          l.id AS "loteriaId",
+          l.name AS "loteriaNombre",
+          TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI') AS turno,
+          s."scheduledAt" AS "scheduledAt",
+          TO_CHAR(mv."businessDate", 'YYYY-MM-DD') AS fecha,
+          SUM(mv."totalVendida")::FLOAT AS "totalVendida",
+          SUM(mv.ganado)::FLOAT AS ganado,
+          SUM(mv."comisionTotal")::FLOAT AS "comisionTotal",
+          0::FLOAT AS refuerzos,
+          SUM(mv."ticketsCount")::INT AS "ticketsCount",
+          SUM(mv."jugadasCount")::INT AS "jugadasCount"
+        FROM "ResumenCierreDiario" mv
+        INNER JOIN "User" u ON u.id = mv."vendedorId"
+        INNER JOIN "Ventana" v ON v.id = mv."ventanaId"
+        INNER JOIN "Loteria" l ON l.id = mv."loteriaId"
+        INNER JOIN "Sorteo" s ON s.id = mv."sorteoId"
+        WHERE ${whereConditions}
+        GROUP BY
+          u.id, u.name, v.id, v.name,
+          CAST(mv.banda AS INT), mv.tipo,
+          l.id, l.name, s.id,
+          TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI'),
+          s."scheduledAt", TO_CHAR(mv."businessDate", 'YYYY-MM-DD')
+
+        UNION ALL
+
+        SELECT
+          u.id AS "vendedorId",
+          u.name AS "vendedorNombre",
+          v.id AS "ventanaId",
+          v.name AS "ventanaNombre",
+          0::INT AS banda,
+          'NUMERO'::"BetType" AS tipo,
+          l.id AS "loteriaId",
+          l.name AS "loteriaNombre",
+          TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI') AS turno,
+          s."scheduledAt" AS "scheduledAt",
+          TO_CHAR(t."businessDate", 'YYYY-MM-DD') AS fecha,
+          COALESCE(SUM(t."totalAmount"), 0)::FLOAT AS "totalVendida",
+          0::FLOAT AS ganado,
+          COALESCE(SUM(t."totalListeroCommission"), 0)::FLOAT AS "comisionTotal",
+          0::FLOAT AS refuerzos,
+          COUNT(t.id)::INT AS "ticketsCount",
+          COALESCE(SUM(jagg.jugadas_count), 0)::INT AS "jugadasCount"
+        FROM "Ticket" t
+        INNER JOIN "User" u ON u.id = t."vendedorId"
+        INNER JOIN "Ventana" v ON v.id = t."ventanaId"
+        INNER JOIN "Loteria" l ON l.id = t."loteriaId"
+        INNER JOIN "Sorteo" s ON s.id = t."sorteoId"
+        LEFT JOIN LATERAL (
+          SELECT COUNT(*)::INT AS jugadas_count
+          FROM "Jugada" j
+          WHERE j."ticketId" = t.id
+            AND j."deletedAt" IS NULL
+            AND j."isActive" = true
+            AND j."isExcluded" = false
+        ) jagg ON true
+        WHERE ${premiaticoWhere}
+        GROUP BY
+          u.id, u.name, v.id, v.name,
+          l.id, l.name, s.id,
+          TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI'),
+          s."scheduledAt", TO_CHAR(t."businessDate", 'YYYY-MM-DD')
+      ) combined
       ORDER BY
-        u.name ASC,
-        l.name ASC,
+        "vendedorNombre" ASC,
+        "loteriaNombre" ASC,
         turno ASC,
-        mv.tipo ASC,
-        CAST(mv.banda AS INT) ASC,
+        tipo ASC,
+        banda ASC,
         fecha ASC;
     `;
 
@@ -414,7 +458,8 @@ export class CierreService {
     endStr: string
   ): Promise<CierreAggregateRow[]> {
     const whereConditions = this.buildMVWhereConditions(filters, startStr, endStr);
-    
+    const premiaticoWhere = this.buildPremiaticoWhereConditions(filters, startStr, endStr);
+
     const query = Prisma.sql`
       SELECT
         banda,
@@ -435,6 +480,42 @@ export class CierreService {
       INNER JOIN "Loteria" l ON l.id = mv."loteriaId"
       INNER JOIN "Sorteo" s ON s.id = mv."sorteoId"
       WHERE ${whereConditions}
+
+      UNION ALL
+
+      SELECT
+        0::FLOAT as banda,
+        'NUMERO'::"BetType" as tipo,
+        TO_CHAR(t."businessDate", 'YYYY-MM-DD') as fecha,
+        l.id as "loteriaId",
+        l.name as "loteriaNombre",
+        t."sorteoId" as "sorteoId",
+        TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI') as turno,
+        s."scheduledAt" as "scheduledAt",
+        COALESCE(SUM(t."totalAmount"), 0)::FLOAT as "totalVendida",
+        0::FLOAT as ganado,
+        COALESCE(SUM(t."totalListeroCommission"), 0)::FLOAT as "comisionTotal",
+        0::FLOAT as refuerzos,
+        COUNT(t.id)::INT as "ticketsCount",
+        COALESCE(SUM(jagg.jugadas_count), 0)::INT as "jugadasCount"
+      FROM "Ticket" t
+      INNER JOIN "Loteria" l ON l.id = t."loteriaId"
+      INNER JOIN "Sorteo" s ON s.id = t."sorteoId"
+      LEFT JOIN LATERAL (
+        SELECT COUNT(*)::INT AS jugadas_count
+        FROM "Jugada" j
+        WHERE j."ticketId" = t.id
+          AND j."deletedAt" IS NULL
+          AND j."isActive" = true
+          AND j."isExcluded" = false
+      ) jagg ON true
+      WHERE ${premiaticoWhere}
+      GROUP BY
+        t."businessDate",
+        l.id, l.name,
+        t."sorteoId",
+        TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI'),
+        s."scheduledAt"
     `;
 
     return prisma.$queryRaw<any[]>(query).then(res => res.map(row => ({
@@ -465,25 +546,67 @@ export class CierreService {
     endStr: string
   ): Promise<VendedorAggregateRow[]> {
     const whereConditions = this.buildMVWhereConditions(filters, startStr, endStr);
+    const premiaticoWhere = this.buildPremiaticoWhereConditions(filters, startStr, endStr);
     const isSummary = filters.depth === 'summary';
 
     const query = Prisma.sql`
+      WITH combined AS (
+        SELECT
+          u.id as "vendedorId",
+          u.name as "vendedorNombre",
+          v.id as "ventanaId",
+          v.name as "ventanaNombre",
+          ${isSummary ? Prisma.empty : Prisma.sql`mv.banda,`}
+          mv."totalVendida"::FLOAT as "totalVendida",
+          mv.ganado::FLOAT as ganado,
+          mv."comisionTotal"::FLOAT as "comisionTotal",
+          mv."ticketsCount"::INT as "ticketsCount",
+          mv."jugadasCount"::INT as "jugadasCount"
+        FROM "ResumenCierreDiario" mv
+        INNER JOIN "User" u ON u.id = mv."vendedorId"
+        INNER JOIN "Ventana" v ON v.id = mv."ventanaId"
+        WHERE ${whereConditions}
+
+        UNION ALL
+
+        SELECT
+          u.id as "vendedorId",
+          u.name as "vendedorNombre",
+          v.id as "ventanaId",
+          v.name as "ventanaNombre",
+          ${isSummary ? Prisma.empty : Prisma.sql`0::FLOAT as banda,`}
+          COALESCE(t."totalAmount", 0)::FLOAT as "totalVendida",
+          0::FLOAT as ganado,
+          COALESCE(t."totalListeroCommission", 0)::FLOAT as "comisionTotal",
+          1::INT as "ticketsCount",
+          COALESCE(jagg.jugadas_count, 0)::INT as "jugadasCount"
+        FROM "Ticket" t
+        INNER JOIN "User" u ON u.id = t."vendedorId"
+        INNER JOIN "Ventana" v ON v.id = t."ventanaId"
+        INNER JOIN "Sorteo" s ON s.id = t."sorteoId"
+        LEFT JOIN LATERAL (
+          SELECT COUNT(*)::INT AS jugadas_count
+          FROM "Jugada" j
+          WHERE j."ticketId" = t.id
+            AND j."deletedAt" IS NULL
+            AND j."isActive" = true
+            AND j."isExcluded" = false
+        ) jagg ON true
+        WHERE ${premiaticoWhere}
+      )
       SELECT
-        u.id as "vendedorId",
-        u.name as "vendedorNombre",
-        v.id as "ventanaId",
-        v.name as "ventanaNombre",
-        ${isSummary ? Prisma.empty : Prisma.sql`mv.banda,`}
+        "vendedorId",
+        "vendedorNombre",
+        "ventanaId",
+        "ventanaNombre",
+        ${isSummary ? Prisma.empty : Prisma.sql`banda,`}
         SUM("totalVendida")::FLOAT as "totalVendida",
         SUM(ganado)::FLOAT as ganado,
         SUM("comisionTotal")::FLOAT as "comisionTotal",
         0::FLOAT as refuerzos,
         SUM("ticketsCount")::INT as "ticketsCount",
         SUM("jugadasCount")::INT as "jugadasCount"
-      FROM "ResumenCierreDiario" mv
-      INNER JOIN "User" u ON u.id = mv."vendedorId"
-      INNER JOIN "Ventana" v ON v.id = mv."ventanaId"
-      WHERE ${whereConditions}
+      FROM combined
       GROUP BY 1, 2, 3, 4 ${isSummary ? Prisma.empty : Prisma.sql`, 5`}
     `;
 
@@ -507,48 +630,92 @@ export class CierreService {
     const { startDateCRStr, endDateCRStr } = crDateService.dateRangeUTCToCRStrings(filters.fromDate, filters.toDate);
     const endDateCap = endDateCRStr > todayStr ? todayStr : endDateCRStr;
     const whereConditions = this.buildMVWhereConditions(filters, startDateCRStr, endDateCap);
+    const premiaticoWhere = this.buildPremiaticoWhereConditions(filters, startDateCRStr, endDateCap);
 
     // ⚡ OPTIMIZACIÓN EXTREMA: Lectura directa desde ResumenCierreDiario precalculado (<2ms)
-    // Elimina escaneo masivo de 78k jugadas y previene 502 por timeout en Render
+    // + complemento O(tickets) para ventas Premiático (sorteos OPEN)
     const query = Prisma.sql`
-      SELECT
-        u.id as "vendedorId",
-        u.name as "vendedorNombre",
-        v.id as "ventanaId",
-        v.name as "ventanaNombre",
-        CAST(mv.banda AS INT) as banda,
-        mv.tipo,
-        l.id as "loteriaId",
-        l.name as "loteriaNombre",
-        s.id as "sorteoId",
-        TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI') AS turno,
-        s."scheduledAt" as "scheduledAt",
-        SUM(mv."totalVendida")::FLOAT as "totalVendida",
-        SUM(mv.ganado)::FLOAT as ganado,
-        SUM(mv."comisionTotal")::FLOAT as "comisionTotal",
-        0::FLOAT as refuerzos,
-        SUM(mv."ticketsCount")::INT as "ticketsCount",
-        SUM(mv."jugadasCount")::INT as "jugadasCount"
-      FROM "ResumenCierreDiario" mv
-      INNER JOIN "User" u ON u.id = mv."vendedorId"
-      INNER JOIN "Ventana" v ON v.id = mv."ventanaId"
-      INNER JOIN "Loteria" l ON l.id = mv."loteriaId"
-      INNER JOIN "Sorteo" s ON s.id = mv."sorteoId"
-      WHERE ${whereConditions}
-      GROUP BY
-        u.id, u.name, v.id, v.name,
-        CAST(mv.banda AS INT),
-        mv.tipo,
-        l.id, l.name,
-        s.id,
-        TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI'),
-        s."scheduledAt"
+      SELECT * FROM (
+        SELECT
+          u.id as "vendedorId",
+          u.name as "vendedorNombre",
+          v.id as "ventanaId",
+          v.name as "ventanaNombre",
+          CAST(mv.banda AS INT) as banda,
+          mv.tipo,
+          l.id as "loteriaId",
+          l.name as "loteriaNombre",
+          s.id as "sorteoId",
+          TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI') AS turno,
+          s."scheduledAt" as "scheduledAt",
+          SUM(mv."totalVendida")::FLOAT as "totalVendida",
+          SUM(mv.ganado)::FLOAT as ganado,
+          SUM(mv."comisionTotal")::FLOAT as "comisionTotal",
+          0::FLOAT as refuerzos,
+          SUM(mv."ticketsCount")::INT as "ticketsCount",
+          SUM(mv."jugadasCount")::INT as "jugadasCount"
+        FROM "ResumenCierreDiario" mv
+        INNER JOIN "User" u ON u.id = mv."vendedorId"
+        INNER JOIN "Ventana" v ON v.id = mv."ventanaId"
+        INNER JOIN "Loteria" l ON l.id = mv."loteriaId"
+        INNER JOIN "Sorteo" s ON s.id = mv."sorteoId"
+        WHERE ${whereConditions}
+        GROUP BY
+          u.id, u.name, v.id, v.name,
+          CAST(mv.banda AS INT),
+          mv.tipo,
+          l.id, l.name,
+          s.id,
+          TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI'),
+          s."scheduledAt"
+
+        UNION ALL
+
+        SELECT
+          u.id as "vendedorId",
+          u.name as "vendedorNombre",
+          v.id as "ventanaId",
+          v.name as "ventanaNombre",
+          0::INT as banda,
+          'NUMERO'::"BetType" as tipo,
+          l.id as "loteriaId",
+          l.name as "loteriaNombre",
+          s.id as "sorteoId",
+          TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI') AS turno,
+          s."scheduledAt" as "scheduledAt",
+          COALESCE(SUM(t."totalAmount"), 0)::FLOAT as "totalVendida",
+          0::FLOAT as ganado,
+          COALESCE(SUM(t."totalListeroCommission"), 0)::FLOAT as "comisionTotal",
+          0::FLOAT as refuerzos,
+          COUNT(t.id)::INT as "ticketsCount",
+          COALESCE(SUM(jagg.jugadas_count), 0)::INT as "jugadasCount"
+        FROM "Ticket" t
+        INNER JOIN "User" u ON u.id = t."vendedorId"
+        INNER JOIN "Ventana" v ON v.id = t."ventanaId"
+        INNER JOIN "Loteria" l ON l.id = t."loteriaId"
+        INNER JOIN "Sorteo" s ON s.id = t."sorteoId"
+        LEFT JOIN LATERAL (
+          SELECT COUNT(*)::INT AS jugadas_count
+          FROM "Jugada" j
+          WHERE j."ticketId" = t.id
+            AND j."deletedAt" IS NULL
+            AND j."isActive" = true
+            AND j."isExcluded" = false
+        ) jagg ON true
+        WHERE ${premiaticoWhere}
+        GROUP BY
+          u.id, u.name, v.id, v.name,
+          l.id, l.name,
+          s.id,
+          TO_CHAR(s."scheduledAt" AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica', 'HH24:MI'),
+          s."scheduledAt"
+      ) combined
       ORDER BY
-        u.name ASC,
-        l.name ASC,
+        "vendedorNombre" ASC,
+        "loteriaNombre" ASC,
         turno ASC,
-        mv.tipo ASC,
-        CAST(mv.banda AS INT) ASC
+        tipo ASC,
+        banda ASC
     `;
 
     const startTime = Date.now();
@@ -728,6 +895,32 @@ export class CierreService {
     if (filters.vendedorId) conditions.push(Prisma.sql`mv."vendedorId" = CAST(${filters.vendedorId} AS uuid)`);
 
     return conditions.length ? Prisma.join(conditions, ' AND ') : Prisma.empty;
+  }
+
+  /**
+   * Construye condiciones WHERE para complementar con ventas Premiático (sorteos OPEN)
+   */
+  private static buildPremiaticoWhereConditions(
+    filters: CierreFilters,
+    startStr: string,
+    endStr: string
+  ): Prisma.Sql {
+    const conditions: Prisma.Sql[] = [
+      Prisma.sql`t."paymentMethod" = 'PREMIATICO_POS'`,
+      Prisma.sql`t."deletedAt" IS NULL`,
+      Prisma.sql`t."isActive" = true`,
+      Prisma.sql`t."status" <> 'CANCELLED'::"TicketStatus"`,
+      Prisma.sql`s."deletedAt" IS NULL`,
+      Prisma.sql`s.status <> 'EVALUATED'::"SorteoStatus"`,
+      Prisma.sql`t."businessDate" BETWEEN ${startStr}::date AND ${endStr}::date`,
+    ];
+
+    if (filters.bancaId) conditions.push(Prisma.sql`t."bancaId" = CAST(${filters.bancaId} AS uuid)`);
+    if (filters.ventanaId) conditions.push(Prisma.sql`t."ventanaId" = CAST(${filters.ventanaId} AS uuid)`);
+    if (filters.loteriaId) conditions.push(Prisma.sql`t."loteriaId" = CAST(${filters.loteriaId} AS uuid)`);
+    if (filters.vendedorId) conditions.push(Prisma.sql`t."vendedorId" = CAST(${filters.vendedorId} AS uuid)`);
+
+    return Prisma.join(conditions, ' AND ');
   }
 
   /**
@@ -1065,7 +1258,7 @@ export class CierreService {
       this.accumulateMetrics(vendedor, rowMetrics);
 
       // Acumular en banda específica (si aplica)
-      if (row.banda) {
+      if (row.banda != null) {
         if (!vendedor.bands![row.banda]) {
           vendedor.bands![row.banda] = this.createEmptyMetrics();
         }

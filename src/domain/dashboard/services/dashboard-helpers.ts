@@ -98,10 +98,13 @@ export function buildTicketBaseFilters(
   ];
 
   if (!includeAllSorteos) {
-    conditions.push(Prisma.sql`EXISTS (
-      SELECT 1 FROM "Sorteo" s
-      WHERE s.id = ${Prisma.raw(`${alias}."sorteoId"`)}
-      AND s.status = 'EVALUATED'
+    conditions.push(Prisma.sql`(
+      ${Prisma.raw(`${alias}."paymentMethod"`)} = 'PREMIATICO_POS'
+      OR EXISTS (
+        SELECT 1 FROM "Sorteo" s
+        WHERE s.id = ${Prisma.raw(`${alias}."sorteoId"`)}
+        AND s.status = 'EVALUATED'
+      )
     )`);
   }
 

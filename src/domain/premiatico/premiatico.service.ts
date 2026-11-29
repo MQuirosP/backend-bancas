@@ -363,16 +363,13 @@ export class PremiaticoService {
       vendedor.ventana.banca?.commissionPolicyJson,
     );
 
-    const [preCalc] = commissionService.calculateCommissionsForJugadas(
-      [
-        {
-          number: "0".repeat(campaign.digits),
-          amount: totalAmount,
-          finalMultiplierX: 0,
-          type: BetType.NUMERO,
-        },
-      ],
-      loteria.id,
+    const preCalc = commissionService.calculateCommissionForJugada(
+      {
+        loteriaId: loteria.id,
+        betType: BetType.NUMERO,
+        finalMultiplierX: null,
+        amount: totalAmount,
+      },
       commissionContext,
     );
 
@@ -385,7 +382,7 @@ export class PremiaticoService {
         {
           loteriaId: loteria.id,
           betType: BetType.NUMERO,
-          finalMultiplierX: 0,
+          finalMultiplierX: null,
           amount: totalAmount,
         },
       );
@@ -393,6 +390,21 @@ export class PremiaticoService {
         totalListeroCommission =
           Math.round(((totalAmount * listeroMatch.percent) / 100) * 100) / 100;
       }
+    }
+
+    if (totalListeroCommission === 0) {
+      const listeroResult = commissionService.calculateListeroCommission(
+        {
+          loteriaId: loteria.id,
+          betType: BetType.NUMERO,
+          finalMultiplierX: null,
+          amount: totalAmount,
+        },
+        vendedor.ventana.commissionPolicyJson,
+        vendedor.ventana.banca?.commissionPolicyJson,
+      );
+      totalListeroCommission =
+        Math.round((listeroResult.commissionAmount ?? 0) * 100) / 100;
     }
 
     const netAmount = Math.max(0, Math.round((totalAmount - totalCommission) * 100) / 100);
@@ -532,6 +544,9 @@ export class PremiaticoService {
       CacheService.invalidateTag("premiatico:campaigns").catch(() => {});
       CacheService.invalidateTag(`vendedor:${vendedor.id}`).catch(() => {});
       CacheService.invalidateTag(`user:${vendedor.id}`).catch(() => {});
+      CacheService.invalidateTag(`banca:${bancaId}`).catch(() => {});
+      CacheService.invalidateTag("ticket:filter-options").catch(() => {});
+      CacheService.invalidateTag("cierre").catch(() => {});
 
       const statementSyncTasks: Promise<void>[] = [
         AccountStatementSyncService.syncDayStatement(

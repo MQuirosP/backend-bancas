@@ -249,6 +249,12 @@ export class TicketOperationsService {
           payload: { ticketId: id, vendedorId: ticket.vendedorId, error: err?.message },
         });
       });
+
+      CacheService.invalidateTag("cierre").catch(() => {});
+      CacheService.invalidateTag("ticket:filter-options").catch(() => {});
+      if (existing.ventana?.bancaId) {
+        CacheService.invalidateTag(`banca:${existing.ventana.bancaId}`).catch(() => {});
+      }
     }
 
     await ActivityService.log({

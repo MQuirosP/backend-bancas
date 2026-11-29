@@ -108,7 +108,7 @@ export class CierreExportService {
       const bandaTotals = totalsByBanda.get(banda)!;
 
       const row = sheet.addRow([
-        `Banda ${banda}`,
+        banda === 0 ? 'Premiático' : `Banda ${banda}`,
         bandaTotals.totalVendida,
         bandaTotals.ganado,
         bandaTotals.comisionTotal,
@@ -144,7 +144,7 @@ export class CierreExportService {
     banda: number,
     isExtendedPeriod: boolean = false
   ): void {
-    const sheet = workbook.addWorksheet(`Banda ${banda}`);
+    const sheet = workbook.addWorksheet(banda === 0 ? 'Premiático' : `Banda ${banda}`);
     this.styleSheetHeader(sheet);
 
     // Encabezado
@@ -320,7 +320,7 @@ export class CierreExportService {
     bandData: BandExportData,
     _isExtendedPeriod: boolean
   ): void {
-    const sheet = workbook.addWorksheet(`Banda ${bandData.band}`);
+    const sheet = workbook.addWorksheet(bandData.band === 0 ? 'Premiático' : `Banda ${bandData.band}`);
 
     const FIXED = 5; // Vendedor, Ventana, Lotería, Turno, Tipo
     const METRICS = 4; // Venta, Premios, Comisión, Neto
