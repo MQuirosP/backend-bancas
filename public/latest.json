@@ -1,17 +1,17 @@
 {
-  "versionName": "1.0.31",
-  "versionCode": 37,
-  "buildNumber": 37,
-  "minSupportedVersion": "1.0.30",
+  "versionName": "1.0.32",
+  "versionCode": 38,
+  "buildNumber": 38,
+  "minSupportedVersion": "1.0.31",
   "forceUpdate": true,
-  "changelog": "Mejoras en la interfaz de usuario para dispositivos Android",
-  "releasedAt": "2026-11-21T00:00:00Z",
+  "changelog": "Resuelve problemas de duplicación de apuestas, y errores menores",
+  "releasedAt": "2026-12-04T00:00:00Z",
   "downloads": {
     "armeabi-v7a": {
-      "sha256": "5cf748f51415f9e5cd06f9d73f353e4c42841ef5c55bc04bb34d9f19b6fe9144"
+      "sha256": "5aa4d77d56a4f8830c8d23fc5a59bc0e3c91afc686ebc00352cc35730792370c"
     },
     "arm64-v8a": {
-      "sha256": "5cf748f51415f9e5cd06f9d73f353e4c42841ef5c55bc04bb34d9f19b6fe9144"
+      "sha256": "5aa4d77d56a4f8830c8d23fc5a59bc0e3c91afc686ebc00352cc35730792370c"
     }
   }
 }
