@@ -48,6 +48,16 @@ export const TicketController = {
 
         case 'CONFLICT':
         case 'DB_CONFLICT':
+          req.logger?.warn({
+            layer: 'controller',
+            action: 'IDEMPOTENCY_PAYLOAD_MISMATCH',
+            userId,
+            payload: {
+              clientRequestId,
+              status: result.status,
+              source: result.status === 'DB_CONFLICT' ? 'DB' : 'Redis',
+            },
+          });
           return res.status(409).json({
             success: false,
             error: 'IDEMPOTENCY_PAYLOAD_MISMATCH',
