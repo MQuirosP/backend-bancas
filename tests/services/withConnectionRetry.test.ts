@@ -19,6 +19,12 @@ describe('withConnectionRetry & isConnectionError', () => {
     expect(isConnectionError(err)).toBe(true);
   });
 
+  it('should recognize "Connection terminated due to connection timeout" as transient connection error', () => {
+    const err = new Error('Connection terminated due to connection timeout');
+    expect(isConnectionError(err)).toBe(true);
+    expect(isTransientDbConnectionError(err)).toBe(true);
+  });
+
   it('should retry transient errors and succeed', async () => {
     let attempts = 0;
     const result = await withConnectionRetry(async () => {

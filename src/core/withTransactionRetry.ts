@@ -61,7 +61,9 @@ function isPoolerConnectionError(code: string | undefined, msg: string): boolean
     /not queryable/i.test(msg) ||
     /server has closed the connection/i.test(msg) ||
     /econnreset/i.test(msg) ||
-    /socket hang up/i.test(msg)
+    /socket hang up/i.test(msg) ||
+    /connection terminated/i.test(msg) ||
+    /connection timeout/i.test(msg)
   );
 }
 

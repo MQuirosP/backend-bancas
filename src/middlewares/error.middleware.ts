@@ -56,6 +56,9 @@ export const errorHandler = (err: any, req: Request, res: Response, _next: NextF
       || err.message.includes("is not queryable")
       || err.message.includes("ECONNRESET")
       || err.message.includes("ECONNREFUSED")
+      || err.message.includes("Connection terminated due to connection timeout")
+      || err.message.includes("Connection terminated unexpectedly")
+      || err.message.includes("timeout exceeded when trying to connect")
     ));
 
   if (isInitError) {

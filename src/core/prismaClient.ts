@@ -28,13 +28,15 @@ const cleanedDbUrl = cleanConnectionString(process.env.DATABASE_URL);
 // Límites configurables con fallback estándar (8 ventas + 17 general = 25 global)
 const salesPoolMax = Number(process.env.SALES_POOL_MAX || 8);
 const generalPoolMax = Number(process.env.GENERAL_POOL_MAX || 17);
+const pgConnectionTimeoutMs = Number(process.env.PG_CONNECTION_TIMEOUT_MS || 5000);
+const pgIdleTimeoutMs = Number(process.env.PG_IDLE_TIMEOUT_MS || 30000);
 
 if (!global.__prismaPool) {
   global.__prismaPool = new Pool({
     connectionString: cleanedDbUrl,
     max: generalPoolMax,
-    connectionTimeoutMillis: 3000,
-    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: pgConnectionTimeoutMs,
+    idleTimeoutMillis: pgIdleTimeoutMs,
     application_name: "bancas_backend_general",
   });
 
@@ -51,8 +53,8 @@ if (!global.__salesPool) {
   global.__salesPool = new Pool({
     connectionString: cleanedDbUrl,
     max: salesPoolMax,
-    connectionTimeoutMillis: 3000,
-    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: pgConnectionTimeoutMs,
+    idleTimeoutMillis: pgIdleTimeoutMs,
     application_name: "bancas_backend_sales",
   });
 
