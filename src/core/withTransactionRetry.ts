@@ -51,11 +51,16 @@ function nextDelayMs(attempt: number, backoffMinMs: number, backoffMaxMs: number
 function isPoolerConnectionError(code: string | undefined, msg: string): boolean {
   return (
     code === "P1001" || // Can't reach database server
+    code === "P1002" || // Database server timed out
     code === "P1008" || // Operations timed out
     code === "P1017" || // Server has closed the connection
     code === "P2024" || // Timed out fetching a new connection from the pool
+    code === "57P03" || // cannot_connect_now (recovery mode)
+    code === "58030" || // io_error
+    code === "08006" || // connection_failure
     /can't reach database/i.test(msg) ||
     /connection pool timeout/i.test(msg) ||
+    /recovery mode/i.test(msg) ||
     /econnaborted/i.test(msg) ||
     /client has encountered a connection error and is not queryable/i.test(msg) ||
     /not queryable/i.test(msg) ||
@@ -150,9 +155,16 @@ export async function withTransactionRetry<T>(
       const msg = String(error?.message ?? "");
       const code = error?.code as string | undefined;
 
-      // Errores de conexión/pooler: backoff lineal más largo
+      // Errores de conexión/pooler: backoff lineal más largo (aborta si el Circuit Breaker abrió)
       if (isPoolerConnectionError(code, msg)) {
-        if (attempt < maxRetries) {
+        let breakerOpen = false;
+        try {
+          breakerOpen = ResilienceService.isPrismaOpen();
+        } catch {
+          // ResilienceService puede no estar inicializado en tests unitarios aislados
+        }
+
+        if (!breakerOpen && attempt < maxRetries) {
           const backoff = connectionBackoffMs(attempt);
           logger.warn({
             layer: "transaction",
@@ -166,7 +178,7 @@ export async function withTransactionRetry<T>(
         logger.error({
           layer: "transaction",
           action: "FAIL_CONNECTION",
-          payload: { attempt, code, error: msg.length > 200 ? msg.substring(0, 200) + "..." : msg },
+          payload: { attempt, breakerOpen, code, error: msg.length > 200 ? msg.substring(0, 200) + "..." : msg },
         });
         throw error;
       }

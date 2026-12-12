@@ -48,18 +48,28 @@ export const errorHandler = (err: any, req: Request, res: Response, _next: NextF
   }
 
   // PrismaClientInitializationError o errores irrecuperables de socket/conexión DB
+  const transientDbCodes = new Set([
+    'P1001', 'P1002', 'P1008', 'P1011', 'P1017', 'P2024',
+    '57P03', // cannot_connect_now (recovery mode)
+    '58030', // io_error
+    '08006', // connection_failure
+    '08001', // sqlclient_unable_to_establish_sqlconnection
+  ]);
+  const errCode = (err?.code ?? err?.errorCode) as string | undefined;
+  const errMsg = typeof err?.message === 'string' ? err.message : '';
+
   const isInitError = err?.constructor?.name === 'PrismaClientInitializationError'
-    || err?.errorCode?.startsWith('P1')
-    || (typeof err?.message === 'string' && (
-      err.message.includes("Can't reach database server")
-      || err.message.includes("ECONNABORTED")
-      || err.message.includes("is not queryable")
-      || err.message.includes("ECONNRESET")
-      || err.message.includes("ECONNREFUSED")
-      || err.message.includes("Connection terminated due to connection timeout")
-      || err.message.includes("Connection terminated unexpectedly")
-      || err.message.includes("timeout exceeded when trying to connect")
-    ));
+    || (typeof errCode === 'string' && (errCode.startsWith('P1') || transientDbCodes.has(errCode)))
+    || errMsg.includes("Can't reach database server")
+    || errMsg.includes('Timed out fetching a new connection from the connection pool')
+    || errMsg.includes('the database system is in recovery mode')
+    || errMsg.includes('ECONNABORTED')
+    || errMsg.includes('is not queryable')
+    || errMsg.includes('ECONNRESET')
+    || errMsg.includes('ECONNREFUSED')
+    || errMsg.includes('Connection terminated due to connection timeout')
+    || errMsg.includes('Connection terminated unexpectedly')
+    || errMsg.includes('timeout exceeded when trying to connect');
 
   if (isInitError) {
     logger.error({

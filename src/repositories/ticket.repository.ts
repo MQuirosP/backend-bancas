@@ -816,10 +816,10 @@ export const TicketRepository = {
             },
             {
               isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
-              maxRetries: 3,
+              maxRetries: 2,
               backoffMinMs: 150,
               backoffMaxMs: 2_000,
-              maxWaitMs: 5_000,
+              maxWaitMs: 3_000,
               timeoutMs: dynamicTimeout,
               client: salesPrisma,
               onMetrics: (metrics) => {
