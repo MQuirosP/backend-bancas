@@ -52,7 +52,8 @@ export function initCacheSubscriber() {
 interface L1Entry { data: any; expiresAt: number; tags?: string[]; }
 const l1Cache = new Map<string, L1Entry>();
 const l1TagMap = new Map<string, Set<string>>(); // tag -> Set of keys
-const MAX_L1_SIZE = 200; // Límite estricto de seguridad para evitar OOM en contenedor de 512MB
+const MAX_L1_SIZE = 120; // Límite estricto de seguridad para evitar OOM en contenedor de 512MB
+const MAX_L1_ENTRY_BYTES = 65_536; // 64 KB: objetos más grandes permanecen solo en Redis L2
 
 // TTLs para L1: restricciones de vendedor 30s, cutoffs 30 min (con invalidación reactiva por eventos)
 export const L1_TTL_RESTRICTIONS_MS = 30_000;      // 30 segundos — bloqueos de números rápidos
@@ -163,8 +164,8 @@ export class CacheService {
 
                 const parsed = JSON.parse(cached) as T;
 
-                // BACKFILL L1: Si se solicitó L1 y hubo hit en L2, guardar en L1 con el TTL correcto
-                if (useL1) {
+                // BACKFILL L1: Si se solicitó L1 y hubo hit en L2, guardar en L1 solo si no excede MAX_L1_ENTRY_BYTES
+                if (useL1 && cached.length <= MAX_L1_ENTRY_BYTES) {
                     setL1Entry(key, parsed, l1TtlMs);
                 }
 
@@ -241,8 +242,8 @@ export class CacheService {
                 if (raw) {
                     const parsed = JSON.parse(raw) as T;
                     result.set(key, parsed);
-                    // Backfill L1
-                    if (useL1) {
+                    // Backfill L1 solo si no excede MAX_L1_ENTRY_BYTES
+                    if (useL1 && raw.length <= MAX_L1_ENTRY_BYTES) {
                         setL1Entry(key, parsed, l1TtlMs);
                     }
                 } else {

@@ -1,3 +1,4 @@
+/// <reference types="jest" />
 import { withTransactionRetry } from '../../src/core/withTransactionRetry';
 import { ResilienceService } from '../../src/core/resilience.service';
 

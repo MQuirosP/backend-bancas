@@ -4,29 +4,21 @@ import { VendorCreditService } from "../../../domain/credit/vendorCredit.service
 import { success } from "../../../utils/responses";
 import { getActiveBancaId } from "../../../middlewares/bancaContext.middleware";
 import { Role } from "../../../generated/prisma/client";
+import { CacheService } from "../../../core/cache.service";
 
-interface CachedStatusMe {
-  data: any;
-  expiresAt: number;
-}
-
-const STATUS_ME_RAM_CACHE_TTL_MS = 4000; // 4s TTL en memoria local (absorbe ráfagas post-evaluación)
-const statusMeRamCache = new Map<string, CachedStatusMe>();
+const CREDIT_STATUS_ME_TTL_SECONDS = 4; // 4s TTL compartido en Redis L2
 const statusMeInFlight = new Map<string, Promise<any>>();
+const statusMeCacheKey = (userId: string) => `credit:status:me:${userId}`;
 
-export function clearStatusMeRamCache(userId?: string): void {
+export async function clearStatusMeRamCache(userId?: string): Promise<void> {
   if (userId) {
-    statusMeRamCache.delete(userId);
-  } else {
-    statusMeRamCache.clear();
+    await CacheService.del(statusMeCacheKey(userId)).catch(() => {});
   }
 }
 
-export function warmStatusMeRamCache(userId: string, data: any, ttlMs = 8000): void {
-  statusMeRamCache.set(userId, {
-    data,
-    expiresAt: Date.now() + ttlMs,
-  });
+export async function warmStatusMeRamCache(userId: string, data: any, ttlMs = 8000): Promise<void> {
+  const ttlSeconds = Math.max(1, Math.ceil(ttlMs / 1000));
+  await CacheService.set(statusMeCacheKey(userId), data, ttlSeconds, [], false).catch(() => {});
 }
 
 export const CreditController = {
@@ -71,15 +63,14 @@ export const CreditController = {
   async getStatusMe(req: AuthenticatedRequest, res: Response) {
     const user = req.user!;
     const userId = user.id;
-    const now = Date.now();
 
-    // 1. Short-Lived RAM Cache Hit (3-5s): 0ms I/O, 0ms Redis
-    const cached = statusMeRamCache.get(userId);
-    if (cached && cached.expiresAt > now) {
-      return success(res, cached.data);
+    // 1. Redis L2 Cache Hit (4-8s TTL compartido entre pods)
+    const cached = await CacheService.get<any>(statusMeCacheKey(userId), false);
+    if (cached) {
+      return success(res, cached);
     }
 
-    // 2. Request Coalescing: Si ya hay una consulta en vuelo para este userId, compartir la promesa
+    // 2. Request Coalescing: Si ya hay una consulta en vuelo en este pod para este userId, compartir la promesa
     let inFlight = statusMeInFlight.get(userId);
     if (inFlight) {
       const result = await inFlight;
@@ -101,18 +92,13 @@ export const CreditController = {
           }
         );
 
-        // Control de tamaño de RAM Cache
-        if (statusMeRamCache.size > 1000) {
-          const currentTime = Date.now();
-          for (const [key, entry] of statusMeRamCache.entries()) {
-            if (entry.expiresAt <= currentTime) statusMeRamCache.delete(key);
-          }
-        }
-
-        statusMeRamCache.set(userId, {
-          data: result,
-          expiresAt: Date.now() + STATUS_ME_RAM_CACHE_TTL_MS,
-        });
+        await CacheService.set(
+          statusMeCacheKey(userId),
+          result,
+          CREDIT_STATUS_ME_TTL_SECONDS,
+          [],
+          false
+        ).catch(() => {});
 
         return result;
       } finally {

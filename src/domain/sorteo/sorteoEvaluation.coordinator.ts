@@ -300,9 +300,9 @@ export class SorteoEvaluationCoordinator {
                   v,
                   { requestedVendedorIds: [v.id] }
                 );
-                warmStatusMeRamCache(v.id, statusRes, 8000);
+                await warmStatusMeRamCache(v.id, statusRes, 8000);
               } catch (_) {
-                clearStatusMeRamCache(v.id);
+                await clearStatusMeRamCache(v.id);
               }
             })
           );

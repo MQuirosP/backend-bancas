@@ -7,17 +7,13 @@ import logger from "../../../core/logger";
 import { isConnectionError } from "../../../core/withConnectionRetry";
 import { error as errorResponse } from "../../../utils/responses";
 
-interface CachedEvaluatedSummary {
-  data: any;
-  expiresAt: number;
-}
-
-const EVALUATED_SUMMARY_RAM_CACHE_TTL_MS = 5000; // 5s TTL en memoria local (absorbe la estampida post-broadcast)
-const evaluatedSummaryRamCache = new Map<string, CachedEvaluatedSummary>();
 const evaluatedSummaryInFlight = new Map<string, Promise<any>>();
 
+/**
+ * Mantenido por compatibilidad; evaluatedSummary ahora usa exclusivamente Redis L2 + SingleFlight.
+ */
 export function clearEvaluatedSummaryRamCache(): void {
-  evaluatedSummaryRamCache.clear();
+  // No-op: caché compartida en Redis L2 (evita desincronización multi-pod y consumo de RAM)
 }
 
 export const SorteoController = {
@@ -293,24 +289,16 @@ export const SorteoController = {
     const activeBancaId = req.bancaContext?.bancaId || req.user!.bancaId || 'none';
     const finalIgnoreReset = canIgnoreReset && ignoreReset === 'true';
 
-    // Generar clave de consulta coalescida para request deduplication y RAM caching
+    // Generar clave de consulta coalescida para request deduplication (SingleFlight)
     const coalescingKey = `${userRole}:${vendedorId}:${activeBancaId}:${date}:${fromDate || ''}:${toDate || ''}:${scope || 'mine'}:${loteriaId || ''}:${status || ''}:${isActiveBool}:${isSummaryOnlyRequested}:${finalIgnoreReset}`;
 
-    const now = Date.now();
-
-    // 1. Short-Lived RAM Cache Hit (5s TTL): Responder de inmediato (0ms DB, 0ms Redis, 0ms I/O)
-    const cached = evaluatedSummaryRamCache.get(coalescingKey);
-    if (cached && cached.expiresAt > now) {
-      return res.json({ success: true, ...cached.data });
-    }
-
     try {
-      // 2. Request Coalescing (SingleFlight / In-Flight Promise Sharing)
+      // Request Coalescing (SingleFlight / In-Flight Promise Sharing) sobre Redis L2 compartido
       let inFlight = evaluatedSummaryInFlight.get(coalescingKey);
       if (!inFlight) {
         inFlight = (async () => {
           try {
-            const result = await SorteoService.evaluatedSummary(
+            return await SorteoService.evaluatedSummary(
               {
                 date,
                 fromDate,
@@ -325,21 +313,6 @@ export const SorteoController = {
               },
               vendedorId
             );
-
-            // Control de tamaño de RAM Cache
-            if (evaluatedSummaryRamCache.size > 500) {
-              const currentTime = Date.now();
-              for (const [key, entry] of evaluatedSummaryRamCache.entries()) {
-                if (entry.expiresAt <= currentTime) evaluatedSummaryRamCache.delete(key);
-              }
-            }
-
-            evaluatedSummaryRamCache.set(coalescingKey, {
-              data: result,
-              expiresAt: Date.now() + EVALUATED_SUMMARY_RAM_CACHE_TTL_MS,
-            });
-
-            return result;
           } finally {
             evaluatedSummaryInFlight.delete(coalescingKey);
           }

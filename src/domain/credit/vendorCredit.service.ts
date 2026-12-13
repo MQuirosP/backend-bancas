@@ -1341,7 +1341,7 @@ export class VendorCreditService {
 
       try {
         const { clearStatusMeRamCache } = await import("../../api/v1/controllers/credit.controller");
-        clearStatusMeRamCache(vendedorId);
+        await clearStatusMeRamCache(vendedorId);
       } catch (_) {}
 
       // Limpiar micro-caché en memoria de listados de crédito de administrador/ventana
